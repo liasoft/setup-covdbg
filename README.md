@@ -184,6 +184,10 @@ npm run package
 > [!NOTE]
 > The `dist/` directory is tracked in Git and is what GitHub Actions executes. Commit regenerated `dist/` files whenever the action source changes.
 
+## Releasing the action
+
+Prepare the version bump, release notes and rebuilt `dist/` in a normal pull request to `main`. After review, green checks and merge, run **Release** on `main` with the merged action version. It publishes the reviewed files without rebuilding, creates an annotated `vX.Y.Z` tag, updates `vX` and publishes a GitHub Release. See the [maintainer instructions](CONTRIBUTING.md#releasing).
+
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.

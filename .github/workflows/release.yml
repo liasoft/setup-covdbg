@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release (e.g., 1.0.0)'
+        description: 'Action version already merged into main (X.Y.Z)'
         required: true
         type: string
 
+concurrency: release
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -18,38 +21,39 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run package
-
-      - name: Update package.json version
-        run: npm version ${{ inputs.version }} --no-git-tag-version --allow-same-version
-
-      - name: Commit dist
+      - name: Tag the reviewed action
+        env:
+          VERSION: ${{ inputs.version }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dist/ package.json package-lock.json
-          git commit -m "Release v${{ inputs.version }}" || echo "No changes to commit"
-          git push
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
+             [[ "$VERSION" != "$(jq -r .version package.json)" ]]; then
+            echo "::error::Enter the X.Y.Z version merged into package.json on main."
+            exit 1
+          fi
 
-      - name: Create and push tags
-        run: |
-          git tag -f v${{ inputs.version }}
-          git push origin v${{ inputs.version }} --force
-          
-          # Also update major version tag (e.g., v1 for v1.0.0)
-          MAJOR=$(echo "${{ inputs.version }}" | cut -d. -f1)
-          git tag -f v${MAJOR}
-          git push origin v${MAJOR} --force
+          tag="v$VERSION"
+          major="v${VERSION%%.*}"
+          git fetch origin main --tags
+          if [[ $(git rev-parse FETCH_HEAD) != "$GITHUB_SHA" ]]; then
+            echo "::error::main has advanced. Dispatch a new release from main."
+            exit 1
+          fi
+
+          # A rerun may resume after publishing the tags but before creating the release.
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ $(git rev-parse "refs/tags/$tag^{commit}") != "$GITHUB_SHA" ]] ||
+               [[ $(git rev-parse "refs/tags/$major^{commit}") != "$GITHUB_SHA" ]]; then
+              echo "::error::Cannot reuse $tag or roll back $major."
+              exit 1
+            fi
+            exit 0
+          fi
+
+          git tag -a "$tag" "$GITHUB_SHA" -m "Release $tag"
+          git push --atomic origin "refs/tags/$tag:refs/tags/$tag" "+$GITHUB_SHA:refs/tags/$major"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
